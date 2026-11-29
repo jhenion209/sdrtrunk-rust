@@ -85,3 +85,37 @@ fn voice_after_noise_decodes_like_a_fresh_channel() {
         assert_eq!((complete, wandered), (40, 0), "after {noise_s} s of noise: calls with all 5 LDUs, PLL past 22.5 degrees");
     }
 }
+
+/// LDUs of the second call: a call at `offset_hz`, `gap_s` of noise, then another call on the same demodulator.
+fn second_call(gap_s: f64, seed: u64, offset_hz: f64) -> usize {
+    let mut rng = Rng(seed);
+    let count = Rc::new(Cell::new(0));
+    let mut front = LsmFrontEnd::new(RATE).unwrap();
+    let mut framer = Framer::new(Ldus(count.clone()));
+    framer.start();
+    let mut demod = LsmDemodulator::new(framer, front.samples_per_symbol());
+    let mut feed = |demod: &mut LsmDemodulator<Framer<Ldus>>, i: &[f32], q: &[f32]| {
+        for (bi, bq) in i.chunks(2000).zip(q.chunks(2000)) { let (fi, fq) = front.process(bi, bq); demod.process(&fi, &fq); }
+    };
+    let (si, sq) = modulate(&voice(), &mut rng, offset_hz, 0.02);
+    feed(&mut demod, &si, &sq);
+    let first = count.get();
+    let n = (gap_s * RATE) as usize;
+    let (ni, nq): (Vec<f32>, Vec<f32>) = (0..n).map(|_| ((rng.gauss() * 0.02) as f32, (rng.gauss() * 0.02) as f32)).unzip();
+    feed(&mut demod, &ni, &nq);
+    let (si, sq) = modulate(&voice(), &mut rng, offset_hz, 0.02);
+    feed(&mut demod, &si, &sq);
+    count.get() - first
+}
+
+#[test]
+#[ignore = "experiment"]
+fn experiment_second_call_after_gap() {
+    for offset in [0.0, 150.0, -150.0, 400.0, -400.0] {
+        for gap in [0.5, 2.0, 4.0, 6.0] {
+            let got: Vec<usize> = (1..=20).map(|s| second_call(gap, 0x51_7CC1_B727_220A ^ s, offset)).collect();
+            let lost = got.iter().filter(|&&n| n == 0).count();
+            println!("offset {offset:>6} Hz gap {gap} s: second call lost {lost}/20, LDUs {got:?}");
+        }
+    }
+}

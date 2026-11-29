@@ -148,6 +148,9 @@ impl Recorder {
         }
     }
 
+    /// The voice channel following `hz`, if any.
+    pub fn channel_on(&self, hz: u64) -> Option<u32> { self.chans.iter().find(|(_, c)| c.grant.hz == hz).map(|(&id, _)| id) }
+
     /// Ends transmissions that went quiet without a terminator and releases idle voice channels.
     /// Voice channels being followed now: (Hz, talkgroup, talkgroup name if listed, encrypted). Encrypted: the grant
     /// said so, or the transmission's link control or ESS did.

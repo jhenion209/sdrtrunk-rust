@@ -73,6 +73,11 @@ impl<S: SymbolSink> LsmDemodulator<S> {
     /// Resets the carrier PLL after a tuner frequency or PPM change.
     pub fn reset_pll(&mut self) { (self.pll, self.synced_pll) = (0.0, 0.0); }
 
+    /// Diagnostics: carrier PLL, the PLL held on noise (at the last frame sync), signal presence (0 noise .. 1), gain.
+    pub fn debug_state(&self) -> (f32, f32, f32, f32) {
+        (self.pll, self.synced_pll, (self.presence.0 * self.presence.0 + self.presence.1 * self.presence.1).sqrt(), self.sample_gain)
+    }
+
     /// Carrier PLL: phase correction per symbol (radians).
     pub fn pll(&self) -> f32 { self.pll }
 

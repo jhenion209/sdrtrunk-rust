@@ -99,10 +99,30 @@ impl FrameHandler for ControlHandler {
     }
 }
 
-struct VoiceHandler { id: u32, events: VoiceEvents }
+struct VoiceHandler { id: u32, events: VoiceEvents, stats: TapStats }
+
+/// Diagnostics (`SDRTRUNK_DEBUG_TAPS`): what one voice channel's framer reported since last taken.
+#[derive(Clone, Debug, Default)]
+struct TapStats { hdu: u32, ldu: u32, ldu_short: u32, tdu: u32, other: u32, sync_loss_bits: i64, dropped_bits: i64, nac: i32 }
 
 impl FrameHandler for VoiceHandler {
     fn handle(&mut self, e: FramerEvent) {
+        let st = &mut self.stats;
+        match &e {
+            FramerEvent::Unit { duid, nac, bits, .. } => {
+                st.nac = *nac;
+                match duid {
+                    DataUnitId::HeaderDataUnit => st.hdu += 1,
+                    DataUnitId::LogicalLinkDataUnit1 | DataUnitId::LogicalLinkDataUnit2 if ldu_frames(bits).is_some() => st.ldu += 1,
+                    DataUnitId::LogicalLinkDataUnit1 | DataUnitId::LogicalLinkDataUnit2 => st.ldu_short += 1,
+                    DataUnitId::TerminatorDataUnit | DataUnitId::TerminatorDataUnitLinkControl => st.tdu += 1,
+                    _ => st.other += 1,
+                }
+            }
+            FramerEvent::SyncLoss { bits, .. } => st.sync_loss_bits += *bits as i64,
+            FramerEvent::DroppedSamples { bits, .. } => st.dropped_bits += *bits as i64,
+            FramerEvent::Tsbk { .. } => st.other += 1,
+        }
         let FramerEvent::Unit { duid, bits, .. } = e else { return };
         let event = match duid {
             DataUnitId::LogicalLinkDataUnit1 | DataUnitId::LogicalLinkDataUnit2 => match ldu_frames(&bits) {
@@ -145,7 +165,7 @@ impl Modulation {
 enum Extractor { One(ChannelExtractor), Two(TwoChannelExtractor) }
 
 /// The framer, plus a copy of each soft symbol for the symbol display while it is watched.
-struct Tee<H: FrameHandler> { framer: Framer<H>, capture: Option<Rc<RefCell<Capture>>> }
+struct Tee<H: FrameHandler> { framer: Framer<H>, capture: Option<Rc<RefCell<Capture>>>, syncs: u32 }
 
 impl<H: FrameHandler> SymbolSink for Tee<H> {
     fn process(&mut self, soft_symbol: f32, symbol: Dibit) {
@@ -155,7 +175,7 @@ impl<H: FrameHandler> SymbolSink for Tee<H> {
         }
         SymbolSink::process(&mut self.framer, soft_symbol, symbol);
     }
-    fn sync_detected(&mut self) { SymbolSink::sync_detected(&mut self.framer) }
+    fn sync_detected(&mut self) { self.syncs += 1; SymbolSink::sync_detected(&mut self.framer) }
     fn is_complete(&self) -> bool { SymbolSink::is_complete(&self.framer) }
     fn is_assembling(&self) -> bool { SymbolSink::is_assembling(&self.framer) }
 }
@@ -195,7 +215,7 @@ impl<H: FrameHandler> Tap<H> {
         let mut framer = Framer::new(handler);
         framer.set_timestamp(start_ms);
         framer.start();
-        let framer = Tee { framer, capture: capture.clone() };
+        let framer = Tee { framer, capture: capture.clone(), syncs: 0 };
         let (demod, pll_seconds) = match modulation {
             Modulation::C4fm => {
                 let front = C4fmFrontEnd::new(channel_rate).map_err(|e| format!("front end: {e}"))?;
@@ -244,6 +264,26 @@ impl<H: FrameHandler> Tap<H> {
     }
 }
 
+impl Tap<VoiceHandler> {
+    /// Diagnostics since last taken: channel power, syncs, units, sync loss, carrier PLL state. Counters reset.
+    fn take_debug(&mut self) -> String {
+        let db = if self.power_n > 0 { 10.0 * (self.power / self.power_n as f64).max(1e-20).log10() } else { f64::NAN };
+        (self.power, self.power_n) = (0.0, 0);
+        let (tee, demod) = match &mut self.demod {
+            Demod::C4fm(_, d) => { let (pll, gain) = d.equalizer(); (d.sink_mut(), format!("eq_pll={pll:.3} eq_gain={gain:.2}")) }
+            Demod::Lsm(_, d) => {
+                let (pll, held, presence, gain) = d.debug_state();
+                let text = format!("pll={pll:.3} held={held:.3} presence={presence:.2} gain={gain:.1}");
+                (d.sink_mut(), text)
+            }
+        };
+        let syncs = std::mem::take(&mut tee.syncs);
+        let st = std::mem::take(&mut tee.framer.handler_mut().stats);
+        format!("hz={} dbfs={db:.1} syncs={syncs} hdu={} ldu={} ldu_short={} tdu={} other={} sync_loss_bits={} dropped_bits={} nac={:#x} {demod}",
+            self.freq_hz, st.hdu, st.ldu, st.ldu_short, st.tdu, st.other, st.sync_loss_bits, st.dropped_bits, st.nac)
+    }
+}
+
 /// Voice events of one tuner's voice channels, taken after each block.
 type VoiceEvents = Rc<RefCell<Vec<ControlEvent>>>;
 
@@ -285,7 +325,7 @@ impl VoiceBank {
     /// Starts decoding a voice channel from the same tuner input. Events for it carry the returned id.
     pub fn add_voice(&mut self, freq_hz: i64) -> Result<u32, String> {
         let id = self.next_id;
-        let handler = VoiceHandler { id, events: self.events.clone() };
+        let handler = VoiceHandler { id, events: self.events.clone(), stats: TapStats::default() };
         let at = decode_hz(freq_hz, self.ppm, self.channel_hz);
         let tap = Tap::new(&self.calc, self.chan.channels() as f32, freq_hz, at, self.start_ms, self.modulation, handler, None)?;
         self.next_id += 1;
@@ -294,6 +334,11 @@ impl VoiceBank {
     }
 
     pub fn remove_voice(&mut self, id: u32) { self.voices.retain(|(v, _)| *v != id); }
+
+    /// Diagnostics of voice channel `id` since last taken (None: not in this bank).
+    pub fn take_voice_debug(&mut self, id: u32) -> Option<String> {
+        self.voices.iter_mut().find(|(v, _)| *v == id).map(|(_, t)| t.take_debug())
+    }
 
     /// Frequencies of the voice channels being decoded.
     pub fn voice_freqs(&self) -> Vec<i64> { self.voices.iter().map(|(_, v)| v.freq_hz).collect() }
@@ -318,7 +363,7 @@ impl VoiceBank {
         calc.set_center_frequency(center_hz);
         let gain = self.chan.channels() as f32;
         let voices = self.voices.iter().map(|(id, v)| {
-            let handler = VoiceHandler { id: *id, events: self.events.clone() };
+            let handler = VoiceHandler { id: *id, events: self.events.clone(), stats: TapStats::default() };
             let at = decode_hz(v.freq_hz, self.ppm, self.channel_hz);
             Tap::new(&calc, gain, v.freq_hz, at, at_ms, self.modulation, handler, None).map(|t| (*id, t))
         }).collect::<Result<Vec<_>, String>>()?;
@@ -445,6 +490,9 @@ impl ControlChannel {
     pub fn control_decode_hz(&self) -> i64 { decode_hz(self.control.freq_hz, self.voices.ppm, self.voices.channel_hz) }
 
     pub fn remove_voice(&mut self, id: u32) { self.voices.remove_voice(id); }
+
+    /// Diagnostics of voice channel `id` since last taken (None: not on this tuner).
+    pub fn take_voice_debug(&mut self, id: u32) -> Option<String> { self.voices.take_voice_debug(id) }
 
     pub fn voice_count(&self) -> usize { self.voices.voice_count() }
     pub fn voice_ids(&self) -> Vec<u32> { self.voices.voice_ids() }
