@@ -580,7 +580,7 @@ impl<H: FrameHandler> Framer<H> {
 }
 
 impl<H: FrameHandler> SymbolSink for Framer<H> {
-    fn process(&mut self, soft_symbol: f32, symbol: Dibit) { Framer::process(self, soft_symbol, symbol); }
+    fn process(&mut self, soft_symbol: f32, symbol: Dibit) -> bool { Framer::process(self, soft_symbol, symbol) }
     fn sync_detected(&mut self) { Framer::sync_detected(self) }
     fn is_complete(&self) -> bool { self.assembler_complete() }
     fn is_assembling(&self) -> bool { self.assembling() }

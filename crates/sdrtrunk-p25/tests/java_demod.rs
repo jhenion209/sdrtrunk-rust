@@ -16,7 +16,7 @@ struct StubFramer {
 }
 
 impl SymbolSink for StubFramer {
-    fn process(&mut self, soft_symbol: f32, symbol: Dibit) {
+    fn process(&mut self, soft_symbol: f32, symbol: Dibit) -> bool {
         self.log.push_str(&format!("p,{:x},{};", soft_symbol.to_bits(), symbol.value()));
         if self.assembling {
             self.remaining -= 1;
@@ -25,6 +25,7 @@ impl SymbolSink for StubFramer {
                 self.complete = true;
             }
         }
+        false
     }
     fn sync_detected(&mut self) {
         self.log.push_str("s;");

@@ -119,3 +119,42 @@ fn experiment_second_call_after_gap() {
         }
     }
 }
+
+
+/// A burst one quadrant off (`burst_hz` = 1200 Hz plus an offset the PLL cannot reach) then `gap_s` of noise and a call
+/// at 0 Hz on the same demodulator. Returns the call's LDUs.
+fn call_after_burst(burst_hz: f64, gap_s: f64, seed: u64) -> usize {
+    let mut rng = Rng(seed);
+    let count = Rc::new(Cell::new(0));
+    let mut front = LsmFrontEnd::new(RATE).unwrap();
+    let mut framer = Framer::new(Ldus(count.clone()));
+    framer.start();
+    let mut demod = LsmDemodulator::new(framer, front.samples_per_symbol());
+    let mut feed = |demod: &mut LsmDemodulator<Framer<Ldus>>, i: &[f32], q: &[f32]| {
+        for (bi, bq) in i.chunks(2000).zip(q.chunks(2000)) { let (fi, fq) = front.process(bi, bq); demod.process(&fi, &fq); }
+    };
+    let call = voice();
+    let (si, sq) = modulate(&call, &mut rng, 0.0, 0.02);
+    feed(&mut demod, &si, &sq);
+    let burst: Vec<Dibit> = call.iter().cycle().take(2400).copied().collect();
+    let (bi, bq) = modulate(&burst, &mut rng, burst_hz, 0.02);
+    feed(&mut demod, &bi, &bq);
+    let n = (gap_s * RATE) as usize;
+    let (ni, nq): (Vec<f32>, Vec<f32>) = (0..n).map(|_| ((rng.gauss() * 0.02) as f32, (rng.gauss() * 0.02) as f32)).unzip();
+    feed(&mut demod, &ni, &nq);
+    let first = count.get();
+    let (si, sq) = modulate(&call, &mut rng, 0.0, 0.02);
+    feed(&mut demod, &si, &sq);
+    count.get() - first
+}
+
+/// SGCo 0 ms calls (2026-12-01): a signal locked a quadrant off still passes frame sync now and then. The PLL used to
+/// be kept at each frame sync, so the hold between calls carried the wrong lock into the next call, and that call was
+/// lost too (12 of 20 here). The PLL is now kept only at a valid NID, which a quadrant-off signal never decodes.
+#[test]
+fn quadrant_off_signal_does_not_carry_into_the_next_call() {
+    for hz in [1800.0, -1800.0] {
+        let lost = (1..=20).filter(|&s| call_after_burst(hz, 3.0, 0xB0B0_0000 ^ s) == 0).count();
+        assert_eq!(lost, 0, "{hz} Hz burst, 3 s gap: next calls lost");
+    }
+}

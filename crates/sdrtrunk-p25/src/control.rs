@@ -168,12 +168,12 @@ enum Extractor { One(ChannelExtractor), Two(TwoChannelExtractor) }
 struct Tee<H: FrameHandler> { framer: Framer<H>, capture: Option<Rc<RefCell<Capture>>>, syncs: u32 }
 
 impl<H: FrameHandler> SymbolSink for Tee<H> {
-    fn process(&mut self, soft_symbol: f32, symbol: Dibit) {
+    fn process(&mut self, soft_symbol: f32, symbol: Dibit) -> bool {
         if let Some(c) = &self.capture {
             let mut c = c.borrow_mut();
             if c.symbols_on && c.soft.len() < SYMBOL_CAPTURE_MAX { c.soft.push(soft_symbol); }
         }
-        SymbolSink::process(&mut self.framer, soft_symbol, symbol);
+        SymbolSink::process(&mut self.framer, soft_symbol, symbol)
     }
     fn sync_detected(&mut self) { self.syncs += 1; SymbolSink::sync_detected(&mut self.framer) }
     fn is_complete(&self) -> bool { SymbolSink::is_complete(&self.framer) }
