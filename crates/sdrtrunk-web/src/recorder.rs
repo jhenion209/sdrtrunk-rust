@@ -237,7 +237,9 @@ fn file_name_and_tags(n: &Names, seg: &Segment, alias: Option<&str>, radio: Opti
     let from = if seg.source != 0 { format!("_FROM_{}", seg.source) } else { String::new() };
     let name = format!("{}_{}_{}_{}__TO_{}{from}.mp3", t.format("%Y%m%d_%H%M%S"), clean(&n.system), clean(&n.site), clean(&n.channel), seg.group);
     let date = t.format("%Y-%m-%d %H:%M:%S%.3f").to_string();
-    let title = match alias { Some(a) if !a.is_empty() => format!("{}\"{a}\"", seg.group), _ => seg.group.to_string() };
+    // A talkgroup with no alias is `51"Unidentified 51"`: ScannerPulse files a call under its talkgroup only when the
+    // title carries a name, and treats a name starting "Unidentified" as a placeholder a real name later replaces.
+    let title = match alias { Some(a) if !a.is_empty() => format!("{}\"{a}\"", seg.group), _ => format!("{0}\"Unidentified {0}\"", seg.group) };
     let comment = format!("Date:{date};System:{};Site:{};Name:{};Decoder:P25 Phase 1;Channel:{}-{};Frequency:{};",
         n.system, n.site, n.channel, g.channel.band, g.channel.number, g.hz);
     let mut tags = vec![("COMM", comment), ("TALB", n.channel.clone()), ("TCOM", format!("SDRTrunk-Rust {}", env!("CARGO_PKG_VERSION"))),
@@ -321,6 +323,12 @@ mod tests {
         assert_eq!(tpe1(&text), "711013\"K315\"");
         let (_, text) = recorded_text("radio-unnamed", &[(5, "Other")]);
         assert_eq!(tpe1(&text), "711013");
+    }
+
+    #[test]
+    fn unlisted_talkgroup_title_names_a_placeholder() {
+        let (_, text) = recorded_text("tg-unlisted", &[]);
+        assert!(text.contains("27\"Unidentified 27\""), "TIT2 must carry a name ScannerPulse can file under");
     }
 
     #[test]
