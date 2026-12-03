@@ -37,7 +37,8 @@ pub struct LsmDemodulator<S: SymbolSink> {
     /// Running mean of the symbols' fourth power (see `PRESENCE_GAIN`); starts as a signal, so a steady signal
     /// demodulates exactly as the Java does.
     presence: (f32, f32),
-    /// The PLL at the last frame sync (0 before one).
+    /// The PLL at the last valid NID (0 before one). Not at the last frame sync: a signal locked a quadrant off still
+    /// passes frame sync now and then, but never decodes a NID, so its PLL must not carry over to the next call.
     synced_pll: f32,
     sample_gain: f32,
     previous_middle: (f32, f32),
@@ -72,6 +73,11 @@ impl<S: SymbolSink> LsmDemodulator<S> {
 
     /// Resets the carrier PLL after a tuner frequency or PPM change.
     pub fn reset_pll(&mut self) { (self.pll, self.synced_pll) = (0.0, 0.0); }
+
+    /// Diagnostics: carrier PLL, the PLL held on noise (at the last valid NID), signal presence (0 noise .. 1), gain.
+    pub fn debug_state(&self) -> (f32, f32, f32, f32) {
+        (self.pll, self.synced_pll, (self.presence.0 * self.presence.0 + self.presence.1 * self.presence.1).sqrt(), self.sample_gain)
+    }
 
     /// Carrier PLL: phase correction per symbol (radians).
     pub fn pll(&self) -> f32 { self.pll }
@@ -175,9 +181,10 @@ impl<S: SymbolSink> LsmDemodulator<S> {
                 Dibit::D00Plus1
             };
 
-            self.sink.process(soft, hard);
-            if self.sync.process(soft) > SYNC_DETECTION_THRESHOLD {
+            if self.sink.process(soft, hard) {
                 synced_pll = pll;
+            }
+            if self.sync.process(soft) > SYNC_DETECTION_THRESHOLD {
                 self.sink.sync_detected();
             }
 

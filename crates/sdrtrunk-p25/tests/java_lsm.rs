@@ -12,8 +12,9 @@ use sdrtrunk_p25::dibit::Dibit;
 struct Log(String);
 
 impl SymbolSink for Log {
-    fn process(&mut self, soft_symbol: f32, symbol: Dibit) {
+    fn process(&mut self, soft_symbol: f32, symbol: Dibit) -> bool {
         self.0.push_str(&format!("{:x},{};", soft_symbol.to_bits(), symbol.value()));
+        false
     }
     fn sync_detected(&mut self) {}
     fn is_complete(&self) -> bool { false }

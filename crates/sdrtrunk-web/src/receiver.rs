@@ -938,7 +938,16 @@ fn decode(s: System, settings: Settings, pool: SharedPool, sdrs: Sdrs, claimed: 
                     }
                     ControlEvent::Voice { .. } | ControlEvent::VoiceEnd { .. } => {}
                 }
+                let before = match &e {
+                    ControlEvent::Call(g) if debug_taps() => Some(rec.channel_on(g.hz).map(|id| (id, follow.voice_debug(id)))),
+                    _ => None,
+                };
                 rec.handle(&e, now, &mut follow);
+                if let (Some(before), ControlEvent::Call(g)) = (before, &e) {
+                    let after = rec.channel_on(g.hz);
+                    let was = match before { Some((id, d)) => format!("id={id} {}", d.unwrap_or_default()), None => "id=none".into() };
+                    eprintln!("tap-debug grant tg={} src={} hz={} enc={} now_id={after:?} was {was}", g.group, g.source, g.hz, g.encrypted);
+                }
             }
             rec.tick(now, &mut follow);
             log.live(&rec.live(), now);
@@ -1236,12 +1245,24 @@ impl Tuner for Follow<'_> {
     }
     /// Ids are unique across the main tuner and the helpers, so only the bank holding `id` changes.
     fn close(&mut self, id: u32) {
+        if debug_taps() { if let Some(d) = self.voice_debug(id) { eprintln!("tap-debug close id={id} {d}"); } }
         self.cc.remove_voice(id);
         for h in self.helpers.iter_mut() { h.bank.remove_voice(id); }
     }
 }
 
+/// `SDRTRUNK_DEBUG_TAPS` set: each grant and each closed voice channel logs what the channel decoded since the last line.
+fn debug_taps() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("SDRTRUNK_DEBUG_TAPS").is_some())
+}
+
 impl Follow<'_> {
+    /// Diagnostics of voice channel `id` since last taken, from whichever tuner decodes it.
+    fn voice_debug(&mut self, id: u32) -> Option<String> {
+        self.cc.take_voice_debug(id).or_else(|| self.helpers.iter_mut().find_map(|h| h.bank.take_voice_debug(id)))
+    }
+
     fn move_to_cover(&mut self, hz: i64) -> Result<(), String> {
         if !self.win.allowed(hz) { return Err("outside this tuner's frequency limits".into()); }
         if self.locked { return Err("outside this tuner's locked window".into()); }

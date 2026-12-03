@@ -24,8 +24,8 @@ const DIBIT_LENGTH_SYNC: usize = 24;
 
 /// Receives the symbol decisions and sync notifications (implemented by the message framer).
 pub trait SymbolSink {
-    /// Every recovered symbol with its equalized soft value.
-    fn process(&mut self, soft_symbol: f32, symbol: Dibit);
+    /// Every recovered symbol with its equalized soft value. Returns true when this symbol completed a valid NID.
+    fn process(&mut self, soft_symbol: f32, symbol: Dibit) -> bool;
     /// A frame sync with a valid NID (or a high quality score) was found.
     fn sync_detected(&mut self);
     fn is_complete(&self) -> bool;
