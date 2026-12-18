@@ -18,5 +18,6 @@ pub mod acme;
 pub mod app;
 pub mod cert;
 pub mod client;
+pub mod oidc;
 pub mod cloudflare;
 pub mod pages;

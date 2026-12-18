@@ -30,6 +30,7 @@ pub fn state_with(sdrs: Sdrs) -> AppState {
         trusted: Arc::default(),
         web: Arc::default(),
         live: Arc::default(),
+        oidc: None,
     }
 }
 

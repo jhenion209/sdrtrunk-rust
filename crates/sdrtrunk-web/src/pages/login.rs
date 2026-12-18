@@ -9,9 +9,13 @@ use axum::Form;
 use maud::{html, Markup};
 use serde::Deserialize;
 
-fn form(error: Option<&str>) -> Markup {
+fn form(st: &AppState, error: Option<&str>) -> Markup {
     layout("Sign in", None, "", html! {
         (notice(error, None))
+        @if st.oidc.is_some() {
+            p { a.button href="/login/oidc" { "Sign in with single sign-on" } }
+            p.muted { "Or with a username and password:" }
+        }
         form method="post" action="/login" {
             label { "Username" input name="username" autocomplete="username" required autofocus; }
             label { "Password" input name="password" type="password" autocomplete="current-password" required; }
@@ -20,7 +24,7 @@ fn form(error: Option<&str>) -> Markup {
     })
 }
 
-pub async fn page() -> Markup { form(None) }
+pub async fn page(State(st): State<AppState>) -> Markup { form(&st, None) }
 
 #[derive(Deserialize)]
 pub struct LoginForm { username: String, password: String }
@@ -32,7 +36,7 @@ pub async fn submit(State(st): State<AppState>, ClientAddr(ip): ClientAddr, Secu
     let ki = format!("ip:{ip}");
     let keys_all = [ku.as_str(), ki.as_str()];
     let keys: &[&str] = if ku.is_empty() { &keys_all[1..] } else { &keys_all };
-    if let Err(e) = st.throttle.check(keys, now) { return form(Some(&e.to_string())).into_response(); }
+    if let Err(e) = st.throttle.check(keys, now) { return form(&st, Some(&e.to_string())).into_response(); }
     match st.db.verify_login(&f.username, &f.password) {
         Ok(user) => {
             st.throttle.succeeded(keys);
@@ -42,7 +46,7 @@ pub async fn submit(State(st): State<AppState>, ClientAddr(ip): ClientAddr, Secu
         }
         Err(e) => {
             st.throttle.failed(keys, now);
-            form(Some(&e.to_string())).into_response()
+            form(&st, Some(&e.to_string())).into_response()
         }
     }
 }

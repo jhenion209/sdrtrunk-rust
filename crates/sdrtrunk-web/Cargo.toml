@@ -34,6 +34,9 @@ libc = "0.2"
 serde_urlencoded = "0.7"
 # Reads sdrtrunk playlists (default.xml) for the stream import; small, no dependencies of its own.
 roxmltree = "0.20"
+# Sign-in through an OpenID Connect provider (ported from ScannerPulse): ID token checks and the PKCE challenge.
+jsonwebtoken = { version = "12", default-features = false, features = ["rust_crypto"] }
+base64 = "0.22"
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }

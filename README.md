@@ -134,6 +134,24 @@ program believe `X-Forwarded-For` (the visitor's address, for sign-in limits and
         http-request set-header X-Forwarded-Proto https
         server pi 192.168.101.6:443 ssl verify none   # or the plain HTTP port, with SDRTRUNK_HTTP set
 
+Single sign-on (optional, beside the local accounts): set all five, or none.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `SDRTRUNK_OIDC_ISSUER` | | the provider's issuer, e.g. `https://auth.henion.net/application/o/sdrtrunk/` |
+| `SDRTRUNK_OIDC_CLIENT_ID` | | the client ID the provider gave this program |
+| `SDRTRUNK_OIDC_ADMIN_GROUP` | | only members of this group (the ID token's `groups` claim) may sign in, checked every time |
+| `SDRTRUNK_OIDC_REDIRECT_URL` | | this program's address ending in `/login/oidc/callback`; register the same one at the provider |
+| `SDRTRUNK_OIDC_SECRET_FILE` | | file holding the client secret (mode 600, owned by the service user) |
+
+The sign-in page then offers "Sign in with single sign-on" above the password form. The first sign-in of a provider
+account makes an admin named after its username (with a suffix if a local account has that name), with no password and
+every function off: read only until the owner allows changes on the Users page, which marks it "(single sign-on)". The
+owner account is always local. Removing someone from the group stops their next sign-in; it does not end a session they
+already have (end it on the Connected hosts page). An admin the owner removes comes back read only at their next
+sign-in while the group still lets them in. Authentik: an OAuth2/OpenID provider (confidential client, signing key set,
+scopes openid, profile, email), an application bound to the group, and the group itself.
+
 Uptime Kuma: monitor `https://<host>/health`, with "Ignore TLS/SSL errors" while the program's own certificate is
 served.
 

@@ -99,6 +99,10 @@ impl std::fmt::Display for AuthError {
     }
 }
 
+/// The password hash of an account that signs in through the provider only: never a valid hash, so no password
+/// matches it (until the owner sets one on the Users page).
+const NO_PASSWORD: &str = "!";
+
 fn hash_password(password: &str) -> Result<String, AuthError> {
     if password.chars().count() < MIN_PASSWORD { return Err(AuthError::WeakPassword); }
     let salt = SaltString::generate(&mut HashRng);
@@ -152,6 +156,29 @@ impl Db {
         let mut st = c.prepare("SELECT id, username, role FROM users ORDER BY role = 'admin', username").expect("query");
         st.query_map([], |r| Ok(User { id: r.get(0)?, username: r.get(1)?, role: Role::parse(&r.get::<_, String>(2)?) }))
             .expect("query").filter_map(Result::ok).collect()
+    }
+
+    /// The admin a provider account (`external_id`, see `oidc::external_id`) signs in as; the first sign-in makes it:
+    /// no password, every function off (read only). Named after the provider's username when that is free and valid,
+    /// else with a random suffix ("sso" when the provider gives no usable name).
+    pub fn sso_user(&self, external_id: &str, wanted: Option<&str>, now: i64) -> Result<User, AuthError> {
+        let c = self.conn();
+        let found = c.query_row("SELECT id, username, role FROM users WHERE external_id = ?1", [external_id],
+            |r| Ok(User { id: r.get(0)?, username: r.get(1)?, role: Role::parse(&r.get::<_, String>(2)?) })).optional().ok().flatten();
+        if let Some(user) = found { return Ok(user); }
+        let base: String = wanted.filter(|n| valid_username(n)).unwrap_or("sso").chars().take(25).collect();
+        for attempt in 0..5 {
+            let name = if attempt == 0 { base.clone() } else { format!("{base}-{}", random_hex(3)) };
+            let added = c.execute("INSERT INTO users (username, role, pw_hash, external_id, created_at) VALUES (?1, 'admin', ?2, ?3, ?4)",
+                params![name, NO_PASSWORD, external_id, now]);
+            if added.is_ok() { return Ok(User { id: c.last_insert_rowid(), username: name, role: Role::Admin }); }
+        }
+        Err(AuthError::DuplicateUser)
+    }
+
+    /// True for an account made by a sign-in through the provider.
+    pub fn is_sso(&self, user_id: i64) -> bool {
+        self.conn().query_row("SELECT external_id IS NOT NULL FROM users WHERE id = ?1", [user_id], |r| r.get(0)).unwrap_or(false)
     }
 
     pub fn verify_login(&self, username: &str, password: &str) -> Result<User, AuthError> {
