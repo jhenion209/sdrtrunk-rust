@@ -837,6 +837,7 @@ impl Drop for Claim {
 fn decode(s: System, settings: Settings, pool: SharedPool, sdrs: Sdrs, claimed: Claimed, stop: Arc<AtomicBool>, sh: Shared, pick: Result<String, String>) {
     // First, so the claim is released however this ends.
     let pick = pick.map(|sn| Claim(claimed.clone(), sn));
+    let sdrs = crate::capture::wrap(sdrs, settings.baseband_path(), Duration::from_secs(settings.baseband_keep_hours as u64 * 3600));
     let Shared { status, calls, policy, spectrum, quality, known, helper_views, streams, release } = sh;
     let _guard = PanicGuard(status.clone());
     let _helpers_guard = HelperGuard(status.clone(), helper_views.clone());

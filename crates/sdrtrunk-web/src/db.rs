@@ -53,11 +53,16 @@ pub struct Settings {
     pub event_log_dir: String,
     /// Daily event log files older than this many days are deleted.
     pub event_log_days: u32,
+    /// Folder of the rolling baseband capture (`capture`); empty: off.
+    pub baseband_dir: String,
+    /// Baseband recordings older than this many hours are deleted.
+    pub baseband_keep_hours: u32,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { recording_dir: "/var/lib/sdrtrunk-rust/recordings".into(), event_log_dir: "/var/lib/sdrtrunk-rust/event_logs".into(), event_log_days: 30 }
+        Settings { recording_dir: "/var/lib/sdrtrunk-rust/recordings".into(), event_log_dir: "/var/lib/sdrtrunk-rust/event_logs".into(),
+            event_log_days: 30, baseband_dir: String::new(), baseband_keep_hours: 24 }
     }
 }
 
@@ -69,7 +74,16 @@ impl Settings {
             e.push(err("event_log_dir", "Use a full path starting with /, or leave it empty."));
         }
         if !(1..=3650).contains(&self.event_log_days) { e.push(err("event_log_days", "Use 1 to 3650 days.")); }
+        if !self.baseband_dir.is_empty() && !self.baseband_dir.starts_with('/') {
+            e.push(err("baseband_dir", "Use a full path starting with /, or leave it empty."));
+        }
+        if !(1..=8760).contains(&self.baseband_keep_hours) { e.push(err("baseband_keep_hours", "Use 1 to 8760 hours.")); }
         if e.is_empty() { Ok(()) } else { Err(e) }
+    }
+
+    /// The baseband capture folder, None when the capture is off.
+    pub fn baseband_path(&self) -> Option<std::path::PathBuf> {
+        (!self.baseband_dir.is_empty()).then(|| self.baseband_dir.clone().into())
     }
 
     /// The event log folder, None when the event log is off.

@@ -137,6 +137,33 @@ async fn recordings_folder_restarts_every_system() {
 }
 
 #[tokio::test]
+async fn baseband_capture_settings() {
+    let (st, _, _) = counting();
+    let (cookie, csrf) = login_as(&st, "admin", Role::Admin);
+    let fields = |extra: &[(&'static str, &'static str)]| -> Vec<(&'static str, String)> {
+        [("recording_dir", "/srv/recordings"), ("event_log_days", "30")].iter().chain(extra)
+            .map(|(k, v)| (*k, v.to_string())).chain([("csrf", csrf.clone())]).collect()
+    };
+    macro_rules! post { ($($e:expr),*) => {{
+        let f = fields(&[$($e),*]);
+        let f: Vec<(&str, &str)> = f.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        send(&st, "POST", "/recordings", Some(&cookie), &f).await
+    }}; }
+    let r = post!(("baseband_dir", "/srv/scannerpulse-rec/baseband"), ("baseband_keep_hours", "24"));
+    assert_eq!(r.status, StatusCode::SEE_OTHER);
+    assert_eq!((st.db.settings().baseband_dir.as_str(), st.db.settings().baseband_keep_hours), ("/srv/scannerpulse-rec/baseband", 24));
+    assert!(st.db.audit_log(1)[0].action.contains("baseband capture folder to /srv/scannerpulse-rec/baseband"));
+    // A client that leaves the baseband fields out keeps them.
+    assert_eq!(post!().status, StatusCode::SEE_OTHER);
+    assert_eq!(st.db.settings().baseband_dir, "/srv/scannerpulse-rec/baseband");
+    assert!(post!(("baseband_dir", "rel")).body.contains("full path starting with /, or leave it empty"));
+    assert!(post!(("baseband_keep_hours", "0")).body.contains("Use 1 to 8760 hours."));
+    assert_eq!(post!(("baseband_dir", "")).status, StatusCode::SEE_OTHER);
+    assert!(st.db.settings().baseband_path().is_none());
+    assert!(st.db.audit_log(1)[0].action.contains("baseband capture off"));
+}
+
+#[tokio::test]
 async fn talkgroup_lists_are_per_system() {
     let (st, _, _) = counting();
     st.db.save_system(&System { system_name: "KSICS".into(), ..System::default() }).unwrap();
