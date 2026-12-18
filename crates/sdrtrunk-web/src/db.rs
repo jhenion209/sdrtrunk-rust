@@ -244,6 +244,8 @@ impl Db {
 
     fn init(mut c: Connection) -> rusqlite::Result<Db> {
         c.execute_batch(SCHEMA)?;
+        // One account per provider account (sign-in through an OIDC provider).
+        c.execute_batch("CREATE UNIQUE INDEX IF NOT EXISTS users_external_id ON users (external_id) WHERE external_id IS NOT NULL;")?;
         migrate_permissions(&mut c)?;
         migrate_session_columns(&c)?;
         migrate_to_systems(&mut c)?;

@@ -33,7 +33,7 @@ fn view(st: &AppState, s: &Session, error: Option<&str>) -> Markup {
             thead { tr { th { "User" } th { "Role" } th { "Reset password" } th {} } }
             tbody { @for u in &users { tr {
                 td { (u.username) }
-                td { @if u.role == Role::Owner { "owner" } @else { "admin" } }
+                td { @if u.role == Role::Owner { "owner" } @else if st.db.is_sso(u.id) { "admin (single sign-on)" } @else { "admin" } }
                 @if u.role == Role::Owner {
                     td.muted { "Use Account" } td {}
                 } @else {
@@ -63,7 +63,9 @@ fn view(st: &AppState, s: &Session, error: Option<&str>) -> Markup {
             } } }
         }
         h2 { "Add an admin" }
-        p.muted { "New admins can change nothing until you allow it below their name." }
+        p.muted { "New admins can change nothing until you allow it below their name. That holds for admins made by their
+            first single sign-on too; one you remove comes back that way at their next sign-on, unless the provider no longer
+            lets them in." }
         form method="post" action="/users" {
             input type="hidden" name="csrf" value=(s.csrf);
             label { "Username" input name="username" autocomplete="off" required; }

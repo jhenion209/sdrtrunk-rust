@@ -19,6 +19,8 @@ pub struct WebConfig {
     pub cert: CertSource,
     /// Proxies whose `X-Forwarded-For` and `X-Forwarded-Proto` are believed.
     pub trusted: Vec<Proxy>,
+    /// Sign-in through an OpenID Connect provider, beside the local accounts; None when not set.
+    pub oidc: Option<crate::oidc::Settings>,
 }
 
 /// Which certificate HTTPS serves.
@@ -79,7 +81,8 @@ impl WebConfig {
             })
             .transpose()?
             .unwrap_or_default();
-        Ok(WebConfig { https, http, cert, trusted })
+        let oidc = crate::oidc::Settings::read(get)?;
+        Ok(WebConfig { https, http, cert, trusted, oidc })
     }
 
     pub fn from_env() -> Result<WebConfig, String> {

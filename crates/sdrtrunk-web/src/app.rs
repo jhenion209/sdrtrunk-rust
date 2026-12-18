@@ -37,6 +37,8 @@ pub struct AppState {
     pub web: Arc<WebStatus>,
     /// Each session's open live pages.
     pub live: Arc<crate::live::LivePages>,
+    /// The OIDC provider admins may sign in through; None when not set up.
+    pub oidc: Option<Arc<crate::oidc::Provider>>,
 }
 
 impl AppState {
@@ -199,6 +201,8 @@ pub fn router(state: AppState) -> Router {
         .route("/hosts/{row}/end", post(pages::hosts::end))
         .route("/account", get(pages::account::page).post(pages::account::submit))
         .route("/login", get(pages::login::page).post(pages::login::submit))
+        .route("/login/oidc", get(crate::oidc::start))
+        .route(crate::oidc::CALLBACK_PATH, get(crate::oidc::callback))
         .route("/health", get(pages::health::all))
         .route("/health/{name}", get(pages::health::one))
         .route("/logout", post(pages::login::logout))
@@ -233,6 +237,8 @@ pub async fn serve(db_path: PathBuf, web: WebConfig, sdrs: Sdrs, signal: impl st
     };
     let https_listener = web.https.map(bind).transpose()?;
     let http_listener = web.http.map(bind).transpose()?;
+    let oidc = web.oidc.map(crate::oidc::Provider::load).transpose().map_err(other)?.map(Arc::new);
+    if let Some(p) = &oidc { eprintln!("single sign-on through {} for members of {}", p.issuer, p.admin_group); }
     let db = Db::open(&db_path).map_err(|e| std::io::Error::other(format!("{}: {e}", db_path.display())))?;
     let setup_code = (db.user_count() == 0).then(|| {
         let c = new_setup_code();
@@ -247,7 +253,7 @@ pub async fn serve(db_path: PathBuf, web: WebConfig, sdrs: Sdrs, signal: impl st
     let state = AppState {
         db: Arc::new(db), receivers: Arc::new(receivers), throttle: Arc::default(),
         setup_code: Arc::new(Mutex::new(setup_code)), trusted: Arc::new(web.trusted),
-        live: Arc::default(),
+        live: Arc::default(), oidc,
         web: Arc::new(WebStatus { https: web.https, http: web.http, source, certs: certs.clone(), renewal: Arc::default() }),
     };
     if let (Some(settings), Some(certs)) = (acme, &certs) {
