@@ -2,8 +2,10 @@
 //! recordings of `FILE_SECONDS` each, so a stretch the decoder missed (a control channel that moved, a wrong setting)
 //! can be decoded again later with `serve --replay`. Files are RF64: 30 minutes at 6 MS/s is 43 GB, past WAV's 4 GB.
 //! Each is written as NAME.wav.part and renamed to NAME.wav when complete, so a finished name is always a whole file.
-//! A retune starts a new file, since the name carries the centre frequency. Recordings older than the keep time are
-//! deleted; only files with sdrtrunk's baseband name are ever touched.
+//! A retune ends the file, since the name carries the centre frequency; the next starts only once the tuner has stayed
+//! on one centre for `SETTLE_SECONDS`, so a decoder hunting for its control channel (a retune every few hundred ms)
+//! leaves no trail of tiny files. Recordings older than the keep time are deleted; only files with sdrtrunk's
+//! baseband name are ever touched.
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -17,6 +19,8 @@ use crate::receiver::{IqSource, Sdrs};
 
 /// Length of one recording.
 pub const FILE_SECONDS: u64 = 1800;
+/// How long a tuner must stay on one centre before a recording starts there.
+pub const SETTLE_SECONDS: u64 = 5;
 /// Blocks waiting for the folder (a network share): about 11 s and 256 MB at 6 MS/s. Past that, blocks are dropped
 /// and counted; the decoder is never held up.
 const QUEUE_BLOCKS: usize = 1024;
@@ -34,7 +38,7 @@ pub fn wrap(sdrs: Sdrs, dir: Option<PathBuf>, keep: Duration) -> Sdrs {
             let src = open(cfg, center, id)?;
             if id.starts_with(sdrtrunk_source::FILE_PREFIX) { return Ok(src); }
             let label = sdrtrunk_source::tuner_label(id).replace(' ', "_");
-            Ok(Box::new(Capture::start(src, center, label, dir.clone(), keep)) as Box<dyn IqSource>)
+            Ok(Box::new(Capture::start(src, center, label, dir.clone(), keep, SETTLE_SECONDS)) as Box<dyn IqSource>)
         }),
     }
 }
@@ -43,13 +47,16 @@ pub fn wrap(sdrs: Sdrs, dir: Option<PathBuf>, keep: Duration) -> Sdrs {
 struct Capture { src: Box<dyn IqSource>, center: u32, tx: SyncSender<(u32, Vec<i16>)>, lost: Arc<AtomicU64> }
 
 impl Capture {
-    fn start(src: Box<dyn IqSource>, center: u32, label: String, dir: PathBuf, keep: Duration) -> Capture {
+    fn start(src: Box<dyn IqSource>, center: u32, label: String, dir: PathBuf, keep: Duration, settle_secs: u64) -> Capture {
         let (tx, rx) = sync_channel(QUEUE_BLOCKS);
         let lost = Arc::new(AtomicU64::new(0));
         let (rate, l) = (src.rate_hz(), lost.clone());
         // Never joined: a hung share must not hold up a decoder restart. It ends once the Capture is dropped.
         let spawned = std::thread::Builder::new().name("capture".into())
-            .spawn(move || write_files(rx, rate, rate as u64 * FILE_SECONDS, &label, &dir, keep, &l));
+            .spawn(move || {
+                let (file, settle) = (rate as u64 * FILE_SECONDS, rate as u64 * settle_secs);
+                write_files(rx, rate, file, settle, &label, &dir, keep, &l)
+            });
         if let Err(e) = spawned { eprintln!("baseband capture: {e}"); }
         Capture { src, center, tx, lost }
     }
@@ -78,16 +85,23 @@ impl IqSource for Capture {
 struct Open { w: WavWriter, part: PathBuf, name: String, center: u32, samples: u64 }
 
 /// Writes the queued blocks into recordings of `file_samples` complex samples, until the queue's sender is dropped.
+/// A recording starts only after `settle` samples at one centre; those before are not recorded (and not lost).
 /// Samples that could not be written are added to `lost` and reported when the next recording is saved.
-fn write_files(rx: Receiver<(u32, Vec<i16>)>, rate: u32, file_samples: u64, label: &str, dir: &Path, keep: Duration, lost: &AtomicU64) {
+#[allow(clippy::too_many_arguments)]
+fn write_files(rx: Receiver<(u32, Vec<i16>)>, rate: u32, file_samples: u64, settle: u64, label: &str, dir: &Path, keep: Duration, lost: &AtomicU64) {
     prune(dir, keep);
     let (mut cur, mut retry_at): (Option<Open>, Option<Instant>) = (None, None);
+    // The centre now and the samples taken there since the tuner last moved.
+    let mut steady = (0u32, 0u64);
     for (center, iq) in rx {
         let n = iq.len() as u64 / 2;
+        if steady.0 != center { steady = (center, 0); }
+        steady.1 += n;
         if cur.as_ref().is_some_and(|f| f.center != center || f.samples >= file_samples) {
             close(cur.take(), dir, rate, lost);
             prune(dir, keep);
         }
+        if cur.is_none() && steady.1 <= settle { continue; } // still moving: not recorded
         if cur.is_none() && retry_at.is_none_or(|t| Instant::now() >= t) {
             match open(dir, label, center, rate) {
                 Ok(f) => (cur, retry_at) = (Some(f), None),
@@ -189,7 +203,7 @@ mod tests {
         tx.send((852_000_000, block.clone())).unwrap();
         drop(tx);
         let lost = AtomicU64::new(0);
-        write_files(rx, 100, 200, "Airspy_X", &d, Duration::from_secs(3600), &lost);
+        write_files(rx, 100, 200, 0, "Airspy_X", &d, Duration::from_secs(3600), &lost);
         let got = recordings(&d);
         let names: Vec<&str> = got.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(got.len(), 3, "{names:?}");
@@ -203,6 +217,22 @@ mod tests {
     }
 
     #[test]
+    fn records_only_once_the_centre_holds() {
+        let d = tmp_dir("settle");
+        let (tx, rx) = sync_channel(64);
+        let block = vec![1i16; 100]; // 50 complex samples; settle: 100 samples
+        for hz in [851_000_000, 852_000_000, 851_000_000, 851_000_000, 851_000_000, 851_000_000] { tx.send((hz, block.clone())).unwrap(); }
+        drop(tx);
+        let lost = AtomicU64::new(0);
+        write_files(rx, 100, 1000, 100, "Airspy_X", &d, Duration::from_secs(3600), &lost);
+        let got = recordings(&d);
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert!(got[0].0.contains("_851000000_baseband_") && got[0].1 == 100, "{got:?}: the last two blocks, once 100 samples held");
+        assert_eq!(lost.load(Ordering::Relaxed), 0, "skipped while settling is not lost");
+        std::fs::remove_dir_all(d).ok();
+    }
+
+    #[test]
     fn unwritable_folder_counts_samples_lost() {
         let d = std::env::temp_dir().join(format!("capture_missing_{}", std::process::id()));
         let (tx, rx) = sync_channel(4);
@@ -210,7 +240,7 @@ mod tests {
         tx.send((851_000_000, vec![0i16; 20])).unwrap();
         drop(tx);
         let lost = AtomicU64::new(0);
-        write_files(rx, 100, 200, "Airspy_X", &d, Duration::from_secs(3600), &lost);
+        write_files(rx, 100, 200, 0, "Airspy_X", &d, Duration::from_secs(3600), &lost);
         assert_eq!(lost.load(Ordering::Relaxed), 20, "both blocks; the second waits for the retry, not a new error");
         assert!(!d.exists());
     }
@@ -248,7 +278,7 @@ mod tests {
     #[test]
     fn capture_passes_blocks_through_and_records_each_centre() {
         let d = tmp_dir("tee");
-        let mut c = Capture::start(Box::new(Fake { left: 4 }), 851_000_000, "Airspy_X".into(), d.clone(), Duration::from_secs(3600));
+        let mut c = Capture::start(Box::new(Fake { left: 4 }), 851_000_000, "Airspy_X".into(), d.clone(), Duration::from_secs(3600), 0);
         assert_eq!(c.next_block(Duration::ZERO).map(|b| b.len()), Some(100), "the decoder still gets every block");
         c.next_block(Duration::ZERO);
         c.tune(852_000_000).unwrap();
