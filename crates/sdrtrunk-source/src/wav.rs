@@ -8,12 +8,13 @@ use std::path::Path;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WavInfo { pub rate_hz: u32, pub data_start: u64, pub data_len: u64 }
 
-/// Reads a recording's header, walking its chunks; anything but PCM 16-bit stereo is an error.
+/// Reads a recording's header, walking its chunks; anything but PCM 16-bit stereo is an error. Reads RF64 too (EBU
+/// Tech 3306: "RF64" in place of "RIFF", the real sizes in a `ds64` chunk), the form of recordings over 4 GB.
 pub fn read_header<R: Read + Seek>(r: &mut R) -> Result<WavInfo, String> {
     let mut head = [0u8; 12];
     r.read_exact(&mut head).map_err(|e| format!("not a WAV file: {e}"))?;
-    if &head[0..4] != b"RIFF" || &head[8..12] != b"WAVE" { return Err("not a WAV file".into()); }
-    let mut rate = None;
+    if !matches!(&head[0..4], b"RIFF" | b"RF64") || &head[8..12] != b"WAVE" { return Err("not a WAV file".into()); }
+    let (mut rate, mut ds64_data) = (None, None);
     loop {
         let mut ch = [0u8; 8];
         r.read_exact(&mut ch).map_err(|_| "no data chunk".to_string())?;
@@ -29,8 +30,14 @@ pub fn read_header<R: Read + Seek>(r: &mut R) -> Result<WavInfo, String> {
                 }
                 rate = Some(u32::from_le_bytes(f[4..8].try_into().unwrap()));
             }
+            b"ds64" => {
+                let mut d = [0u8; 16];
+                r.read_exact(&mut d).map_err(|_| "short ds64 chunk".to_string())?;
+                ds64_data = Some(u64::from_le_bytes(d[8..16].try_into().unwrap()));
+            }
             b"data" => {
                 let rate_hz = rate.ok_or("data chunk before fmt chunk")?;
+                let size = match ds64_data { Some(real) if size == u32::MAX as u64 => real, _ => size };
                 // A size never filled in (recording cut short) or past the end of the file: the rest of the file.
                 let end = r.seek(SeekFrom::End(0)).map_err(|e| e.to_string())?;
                 let rest = end.saturating_sub(at);
@@ -44,20 +51,39 @@ pub fn read_header<R: Read + Seek>(r: &mut R) -> Result<WavInfo, String> {
 }
 
 /// Writes a recording: the header first with zero sizes, filled in by `finish`.
-pub struct WavWriter { out: BufWriter<File>, bytes: u64 }
+pub struct WavWriter { out: BufWriter<File>, bytes: u64, rf64: bool }
+
+/// Byte offsets in an RF64 header: the ds64 chunk's RIFF size, data size and sample count; the samples.
+const DS64_RIFF: u64 = 20;
+const RF64_HEADER: u64 = 80;
 
 impl WavWriter {
-    pub fn create(path: &Path, rate_hz: u32) -> io::Result<WavWriter> {
-        let mut out = BufWriter::with_capacity(1 << 20, File::create(path)?);
-        let mut h = Vec::with_capacity(44);
-        h.extend_from_slice(b"RIFF\0\0\0\0WAVEfmt ");
+    pub fn create(path: &Path, rate_hz: u32) -> io::Result<WavWriter> { Self::start(File::create(path)?, rate_hz, false) }
+
+    /// An RF64 recording, for more than 4 GB, at a path that must not exist yet. The ds64 sizes stay zero until
+    /// `finish`, which a reader takes as "the rest of the file", as for a WAV cut short.
+    pub fn create_rf64(path: &Path, rate_hz: u32) -> io::Result<WavWriter> {
+        Self::start(std::fs::OpenOptions::new().write(true).create_new(true).open(path)?, rate_hz, true)
+    }
+
+    fn start(file: File, rate_hz: u32, rf64: bool) -> io::Result<WavWriter> {
+        let mut out = BufWriter::with_capacity(1 << 20, file);
+        let mut h = Vec::with_capacity(RF64_HEADER as usize);
+        if rf64 {
+            h.extend_from_slice(b"RF64\xff\xff\xff\xffWAVEds64");
+            h.extend_from_slice(&28u32.to_le_bytes());
+            h.extend_from_slice(&[0; 28]); // RIFF size, data size, sample count (u64 each), table length 0
+        } else {
+            h.extend_from_slice(b"RIFF\0\0\0\0WAVE");
+        }
+        h.extend_from_slice(b"fmt ");
         for v in [16u32] { h.extend_from_slice(&v.to_le_bytes()); }
         for v in [1u16, 2] { h.extend_from_slice(&v.to_le_bytes()); }
         for v in [rate_hz, rate_hz * 4] { h.extend_from_slice(&v.to_le_bytes()); }
         for v in [4u16, 16] { h.extend_from_slice(&v.to_le_bytes()); }
-        h.extend_from_slice(b"data\0\0\0\0");
+        h.extend_from_slice(if rf64 { b"data\xff\xff\xff\xff" } else { b"data\0\0\0\0" });
         out.write_all(&h)?;
-        Ok(WavWriter { out, bytes: 0 })
+        Ok(WavWriter { out, bytes: 0, rf64 })
     }
 
     /// Appends interleaved I/Q samples.
@@ -73,10 +99,15 @@ impl WavWriter {
     pub fn finish(self) -> io::Result<u64> {
         let bytes = self.bytes;
         let mut f = self.out.into_inner().map_err(|e| e.into_error())?;
-        f.seek(SeekFrom::Start(4))?;
-        f.write_all(&((36 + bytes) as u32).to_le_bytes())?;
-        f.seek(SeekFrom::Start(40))?;
-        f.write_all(&(bytes as u32).to_le_bytes())?;
+        if self.rf64 {
+            f.seek(SeekFrom::Start(DS64_RIFF))?;
+            for v in [RF64_HEADER - 8 + bytes, bytes, bytes / 4] { f.write_all(&v.to_le_bytes())?; }
+        } else {
+            f.seek(SeekFrom::Start(4))?;
+            f.write_all(&((36 + bytes) as u32).to_le_bytes())?;
+            f.seek(SeekFrom::Start(40))?;
+            f.write_all(&(bytes as u32).to_le_bytes())?;
+        }
         f.sync_all()?;
         Ok(bytes / 4)
     }
@@ -149,6 +180,33 @@ mod tests {
         assert_eq!(u32::from_le_bytes(bytes[4..8].try_into().unwrap()), 48, "RIFF size = file length - 8");
         assert_eq!(&bytes[44..48], &[1, 0, 0xFF, 0xFF], "I then Q, little-endian");
         std::fs::remove_file(p).ok();
+    }
+
+    #[test]
+    fn rf64_round_trip_and_sizes_past_4_gb() {
+        let p = tmp("rf64_rt");
+        let mut w = WavWriter::create_rf64(&p, 6_000_000).unwrap();
+        w.write(&[1, -1, 2, -2, 3, -3]).unwrap();
+        assert_eq!(w.finish().unwrap(), 3);
+        let bytes = std::fs::read(&p).unwrap();
+        assert_eq!((&bytes[0..4], &bytes[4..8], &bytes[12..16]), (&b"RF64"[..], &[0xFF; 4][..], &b"ds64"[..]));
+        let u64_at = |at: usize| u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap());
+        assert_eq!((u64_at(20), u64_at(28), u64_at(36)), (bytes.len() as u64 - 8, 12, 3), "ds64 RIFF, data, samples");
+        let info = read_header(&mut std::fs::File::open(&p).unwrap()).unwrap();
+        assert_eq!((info.rate_hz, info.data_start, info.data_len), (6_000_000, 80, 12));
+        assert!(WavWriter::create_rf64(&p, 6_000_000).is_err(), "never overwrites");
+        std::fs::remove_file(p).ok();
+
+        // The data size comes from ds64 when the chunk says 0xFFFFFFFF, clamped to what the file holds.
+        let mut b = bytes.clone();
+        b[28..36].copy_from_slice(&5_000_000_000u64.to_le_bytes());
+        assert_eq!(read_header(&mut Cursor::new(b)).unwrap().data_len, 12);
+        let mut b = bytes.clone();
+        b[28..36].copy_from_slice(&8u64.to_le_bytes());
+        assert_eq!(read_header(&mut Cursor::new(b)).unwrap().data_len, 8);
+        let mut b = bytes;
+        b[28..36].copy_from_slice(&0u64.to_le_bytes());
+        assert_eq!(read_header(&mut Cursor::new(b)).unwrap().data_len, 12, "never finished (zero): the rest of the file");
     }
 
     #[test]

@@ -7,6 +7,7 @@ pub mod https;
 pub mod auth;
 pub mod quality;
 pub mod receiver;
+pub mod capture;
 pub mod recorder;
 pub mod radio_names;
 pub mod rr_csv;
