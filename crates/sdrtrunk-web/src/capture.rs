@@ -46,6 +46,9 @@ pub fn finish_all(limit: Duration) {
     if left > 0 { eprintln!("baseband capture: {left} recording(s) not completed within {limit:?} of the stop"); }
 }
 
+/// A block for the writer: the centre it was taken at, when it was taken, and its I/Q.
+type Block = (u32, SystemTime, Vec<i16>);
+
 /// Shared by a tuner and its writer: complex samples not recorded, and bytes queued for the writer.
 #[derive(Default)]
 struct Counters { lost: AtomicU64, queued: AtomicU64 }
@@ -67,7 +70,7 @@ pub fn wrap(sdrs: Sdrs, dir: Option<PathBuf>, keep: Duration) -> Sdrs {
 }
 
 /// A tuner whose blocks are also queued, tagged with the centre they were taken at, for the writer thread.
-struct Capture { src: Box<dyn IqSource>, center: u32, tx: Sender<(u32, Vec<i16>)>, counters: Arc<Counters>, max_queued: u64 }
+struct Capture { src: Box<dyn IqSource>, center: u32, tx: Sender<Block>, counters: Arc<Counters>, max_queued: u64 }
 
 impl Capture {
     fn start(src: Box<dyn IqSource>, center: u32, label: String, dir: PathBuf, keep: Duration, settle_secs: u64) -> Capture {
@@ -101,7 +104,7 @@ impl IqSource for Capture {
                 c.lost.fetch_add(iq.len() as u64 / 2, Ordering::Relaxed);
             } else {
                 c.queued.fetch_add(bytes, Ordering::Relaxed);
-                let _ = self.tx.send((self.center, iq.clone())); // fails only if the writer is gone
+                let _ = self.tx.send((self.center, SystemTime::now(), iq.clone())); // fails only if the writer is gone
             }
         }
         b
@@ -123,14 +126,14 @@ struct Open { w: WavWriter, part: PathBuf, name: String, center: u32, samples: u
 /// before are not recorded (and not lost). Samples that could not be written are counted as lost and reported when
 /// the next recording is saved.
 #[allow(clippy::too_many_arguments)]
-fn write_files(rx: Receiver<(u32, Vec<i16>)>, rate: u32, file_samples: u64, settle: u64, label: &str, dir: &Path, keep: Duration, counters: &Counters, stop: &AtomicBool) {
+fn write_files(rx: Receiver<Block>, rate: u32, file_samples: u64, settle: u64, label: &str, dir: &Path, keep: Duration, counters: &Counters, stop: &AtomicBool) {
     let lost = &counters.lost;
     prune(dir, keep);
     let (mut cur, mut retry_at): (Option<Open>, Option<Instant>) = (None, None);
     // The centre now and the samples taken there since the tuner last moved.
     let mut steady = (0u32, 0u64);
     loop {
-        let (center, iq) = match rx.recv_timeout(Duration::from_millis(200)) {
+        let (center, taken, iq) = match rx.recv_timeout(Duration::from_millis(200)) {
             Ok(block) => block,
             Err(RecvTimeoutError::Timeout) if !stop.load(Ordering::Relaxed) => continue,
             Err(_) => break, // the tuner is gone, or stopping and all queued blocks are written
@@ -145,7 +148,7 @@ fn write_files(rx: Receiver<(u32, Vec<i16>)>, rate: u32, file_samples: u64, sett
         }
         if cur.is_none() && steady.1 <= settle { continue; } // still moving: not recorded
         if cur.is_none() && retry_at.is_none_or(|t| Instant::now() >= t) {
-            match open(dir, label, center, rate) {
+            match open(dir, label, center, rate, taken) {
                 Ok(f) => (cur, retry_at) = (Some(f), None),
                 Err(e) => {
                     eprintln!("baseband capture {label}: {}: {e}", dir.display());
@@ -167,9 +170,10 @@ fn write_files(rx: Receiver<(u32, Vec<i16>)>, rate: u32, file_samples: u64, sett
     close(cur.take(), dir, rate, lost);
 }
 
-/// A new recording named for now; a later second when that name is taken (a restart or retune in the same second).
-fn open(dir: &Path, label: &str, center: u32, rate: u32) -> io::Result<Open> {
-    let now = SystemTime::now();
+/// A new recording named for `at`, when its first block was taken (not when the writer gets to it: closing the last
+/// recording on a share can take seconds); a later second when that name is taken (a retune in the same second).
+fn open(dir: &Path, label: &str, center: u32, rate: u32, at: SystemTime) -> io::Result<Open> {
+    let now = at;
     for k in 0..10 {
         let at: chrono::DateTime<chrono::Local> = (now + Duration::from_secs(k)).into();
         let name = baseband_file_name(label, center, &at.format("%Y%m%d_%H%M%S").to_string());
@@ -242,8 +246,8 @@ mod tests {
         let d = tmp_dir("roll");
         let (tx, rx) = sync_channel(64);
         let block = vec![1i16; 100]; // 50 complex samples
-        for _ in 0..5 { tx.send((851_000_000, block.clone())).unwrap(); }
-        tx.send((852_000_000, block.clone())).unwrap();
+        for _ in 0..5 { tx.send((851_000_000, SystemTime::now(), block.clone())).unwrap(); }
+        tx.send((852_000_000, SystemTime::now(), block.clone())).unwrap();
         drop(tx);
         let c = Counters::default();
         write_files(rx, 100, 200, 0, "Airspy_X", &d, Duration::from_secs(3600), &c, &AtomicBool::new(false));
@@ -264,7 +268,7 @@ mod tests {
         let d = tmp_dir("settle");
         let (tx, rx) = sync_channel(64);
         let block = vec![1i16; 100]; // 50 complex samples; settle: 100 samples
-        for hz in [851_000_000, 852_000_000, 851_000_000, 851_000_000, 851_000_000, 851_000_000] { tx.send((hz, block.clone())).unwrap(); }
+        for hz in [851_000_000, 852_000_000, 851_000_000, 851_000_000, 851_000_000, 851_000_000] { tx.send((hz, SystemTime::now(), block.clone())).unwrap(); }
         drop(tx);
         let c = Counters::default();
         write_files(rx, 100, 1000, 100, "Airspy_X", &d, Duration::from_secs(3600), &c, &AtomicBool::new(false));
@@ -279,8 +283,8 @@ mod tests {
     fn unwritable_folder_counts_samples_lost() {
         let d = std::env::temp_dir().join(format!("capture_missing_{}", std::process::id()));
         let (tx, rx) = sync_channel(4);
-        tx.send((851_000_000, vec![0i16; 20])).unwrap();
-        tx.send((851_000_000, vec![0i16; 20])).unwrap();
+        tx.send((851_000_000, SystemTime::now(), vec![0i16; 20])).unwrap();
+        tx.send((851_000_000, SystemTime::now(), vec![0i16; 20])).unwrap();
         drop(tx);
         let c = Counters::default();
         write_files(rx, 100, 200, 0, "Airspy_X", &d, Duration::from_secs(3600), &c, &AtomicBool::new(false));
@@ -292,7 +296,7 @@ mod tests {
     fn stop_completes_the_recording_once_the_queue_is_written() {
         let d = tmp_dir("stop");
         let (tx, rx) = sync_channel(64);
-        for _ in 0..3 { tx.send((851_000_000, vec![1i16; 100])).unwrap(); }
+        for _ in 0..3 { tx.send((851_000_000, SystemTime::now(), vec![1i16; 100])).unwrap(); }
         let stop = AtomicBool::new(true);
         // The tuner is still there (tx not dropped): only the stop ends the writer.
         write_files(rx, 100, 1000, 0, "Airspy_X", &d, Duration::from_secs(3600), &Counters::default(), &stop);
@@ -300,6 +304,21 @@ mod tests {
         assert_eq!(got.len(), 1, "{got:?}");
         assert!(got[0].0.ends_with(".wav") && got[0].1 == 150, "{got:?}: all three queued blocks, renamed");
         drop(tx);
+        std::fs::remove_dir_all(d).ok();
+    }
+
+    #[test]
+    fn named_for_when_the_first_block_was_taken() {
+        use chrono::TimeZone;
+        let d = tmp_dir("name");
+        let (tx, rx) = sync_channel(4);
+        let taken: SystemTime = chrono::Local.with_ymd_and_hms(2026, 12, 18, 12, 0, 0).unwrap().into();
+        tx.send((851_000_000, taken, vec![1i16; 100])).unwrap();
+        tx.send((851_000_000, taken + Duration::from_millis(500), vec![1i16; 100])).unwrap();
+        drop(tx);
+        write_files(rx, 100, 1000, 0, "Airspy_X", &d, Duration::from_secs(3600), &Counters::default(), &AtomicBool::new(false));
+        let got = recordings(&d);
+        assert_eq!(got, [("Airspy_X_851000000_baseband_20261218_120000.wav".to_string(), 100)]);
         std::fs::remove_dir_all(d).ok();
     }
 
