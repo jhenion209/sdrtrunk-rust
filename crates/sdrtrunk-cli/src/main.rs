@@ -43,7 +43,10 @@ fn serve() -> ! {
     };
     eprintln!("database {}", db.display());
     let rt = tokio::runtime::Runtime::new().unwrap_or_else(|e| die(&format!("runtime: {e}")));
-    match rt.block_on(sdrtrunk_web::app::serve(db, web, sdrs, sdrtrunk_web::app::shutdown_signal())) {
+    let served = rt.block_on(sdrtrunk_web::app::serve(db, web, sdrs, sdrtrunk_web::app::shutdown_signal()));
+    // Within systemd's 90 s stop timeout.
+    sdrtrunk_web::capture::finish_all(std::time::Duration::from_secs(60));
+    match served {
         Ok(()) => std::process::exit(0),
         Err(e) => die(&format!("serve: {e}")),
     }
