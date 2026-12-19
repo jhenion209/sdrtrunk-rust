@@ -59,8 +59,8 @@ fn observed_nac_rescues_a_garbled_nac_field() {
     let clean = build_nid(&bch, 0x293, 5);
     // Flip 13 bits inside the NAC/DUID area: beyond t=11, so plain decoding fails.
     let mut nid = clean;
-    for i in 0..13 {
-        nid[i] = !nid[i];
+    for b in nid.iter_mut().take(13) {
+        *b = !*b;
     }
     let mut plain = nid;
     assert_eq!(nid::decode_nid(&bch, &mut plain, None), -1);

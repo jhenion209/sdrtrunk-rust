@@ -22,7 +22,7 @@ fn main() {
         by_id.insert(cc.add_voice(hz).unwrap(), ch);
     }
     let bytes = std::fs::read(&a[1]).unwrap();
-    let iq: Vec<i16> = bytes.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
+    let iq: Vec<i16> = bytes.as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
     let trace = std::env::var_os("SDRTRUNK_TRACE").is_some();
     for (bi, block) in iq.chunks(2 * 65_536).enumerate() {
         let t = (bi * 65_536) as f64 / rate;

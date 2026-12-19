@@ -46,12 +46,12 @@ impl FrameHandler for H {
 fn main() {
     let a: Vec<String> = std::env::args().collect();
     if !(3..=4).contains(&a.len()) { eprintln!("usage: baseband_to_wav IN_baseband.wav OUT.wav [c4fm|lsm]"); std::process::exit(2); }
-    let lsm = a.get(3).map_or(true, |m| Modulation::parse(m).expect("c4fm or lsm") == Modulation::Lsm);
+    let lsm = a.get(3).is_none_or(|m| Modulation::parse(m).expect("c4fm or lsm") == Modulation::Lsm);
     let b = std::fs::read(&a[1]).unwrap();
     let rate = u32::from_le_bytes(b[24..28].try_into().unwrap()) as f64;
     let data = b.windows(4).position(|w| w == b"data").expect("no data chunk") + 8;
-    let s: Vec<f32> = b[data..].chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0).collect();
-    let (i, q): (Vec<f32>, Vec<f32>) = s.chunks_exact(2).map(|c| (c[0], c[1])).unzip();
+    let s: Vec<f32> = b[data..].as_chunks::<2>().0.iter().map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0).collect();
+    let (i, q): (Vec<f32>, Vec<f32>) = s.as_chunks::<2>().0.iter().map(|c| (c[0], c[1])).unzip();
     let out = Rc::new(RefCell::new(Out::default()));
     let mut framer = Framer::new(H { dec: Imbe::new(), out: out.clone() });
     framer.start();

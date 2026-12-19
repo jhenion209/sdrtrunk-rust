@@ -50,7 +50,7 @@ impl ComplexOscillator {
             let mut ni = pi * cos - pq * sin;
             let mut nq = pi * sin + pq * cos;
             gain_pointer += 1;
-            if gain_pointer % 100 == 0 {
+            if gain_pointer.is_multiple_of(100) {
                 gain_pointer = 0;
                 let gain = (3.0f32 - (pi * pi + pq * pq)) / 2.0f32;
                 ni *= gain;

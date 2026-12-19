@@ -61,7 +61,7 @@ fn kaiser_window(length: usize, attenuation: f32) -> Vec<f32> {
 
 /// Kaiser-windowed sinc low-pass; `length` must be odd, `cutoff` is 0..0.5 of the sample rate.
 fn kaiser_sinc(length: usize, cutoff: f64, attenuation: f32) -> Result<Vec<f32>, String> {
-    if length % 2 == 0 {
+    if length.is_multiple_of(2) {
         return Err("Sinc filters must be odd-length".into());
     }
     let half = length / 2;
@@ -153,7 +153,7 @@ pub fn sinc_m2_channelizer_taps(channel_bandwidth: f64, channels: usize, taps_pe
 /// Number of (even) channels of at least 25 kHz that fit in `sample_rate`.
 pub fn channel_count(sample_rate: f64) -> usize {
     let mut channels = (sample_rate / 25_000.0) as usize;
-    if channels % 2 != 0 {
+    if !channels.is_multiple_of(2) {
         channels -= 1;
     }
     channels
@@ -227,7 +227,7 @@ pub struct Channelizer {
 
 impl Channelizer {
     pub fn new(taps: &[f32], channels: usize) -> Result<Self, String> {
-        if channels == 0 || channels % 2 != 0 {
+        if channels == 0 || !channels.is_multiple_of(2) {
             return Err("Channel count must be an even multiple of the over-sample rate (2x)".into());
         }
         let taps_per_channel = taps.len().div_ceil(channels);
@@ -272,8 +272,8 @@ impl Channelizer {
             }
         }
         let map = if self.top_block { &self.top_map } else { &self.middle_map };
-        for x in 0..sub {
-            self.result[x] = self.accumulator[map[x]];
+        for (r, &m) in self.result.iter_mut().zip(map).take(sub) {
+            *r = self.accumulator[m];
         }
         self.top_block = !self.top_block;
     }

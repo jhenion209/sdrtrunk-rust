@@ -107,8 +107,8 @@ impl Assembler {
                             self.duid = DataUnitId::LogicalLinkDataUnit1;
                         }
                     }
-                    DataUnitId::TrunkingSignalingBlock1 => {
-                        if length >= 195 {
+                    DataUnitId::TrunkingSignalingBlock1
+                        if length >= 195 => {
                             let candidate = tsbk::deinterleave_viterbi_and_crc(&self.symbols.sub_message(0, 195));
                             self.duid = if candidate.corrected_bit_count >= 0 && tsbk::is_multi_block_trunking_format(&candidate.bits) {
                                 DataUnitId::PacketDataUnit
@@ -116,7 +116,6 @@ impl Assembler {
                                 DataUnitId::TrunkingSignalingBlock1
                             };
                         }
-                    }
                     _ => {}
                 }
             }
@@ -128,11 +127,10 @@ impl Assembler {
                             self.duid = DataUnitId::LogicalLinkDataUnit2;
                         }
                     }
-                    DataUnitId::LogicalLinkDataUnit2 => {
-                        if length >= MINIMUM_LDU_BIT_LENGTH {
+                    DataUnitId::LogicalLinkDataUnit2
+                        if length >= MINIMUM_LDU_BIT_LENGTH => {
                             self.duid = DataUnitId::LogicalLinkDataUnit1;
                         }
-                    }
                     _ => {}
                 }
             }
@@ -309,11 +307,11 @@ impl<H: FrameHandler> Framer<H> {
 
     /// A unit is complete, not yet dispatched, and its trailing status dibit has been consumed.
     fn assembler_complete(&self) -> bool {
-        self.assembler.as_ref().map_or(false, |a| a.is_complete()) && self.status_symbol_dibit_counter == 35
+        self.assembler.as_ref().is_some_and(|a| a.is_complete()) && self.status_symbol_dibit_counter == 35
     }
 
     fn assembling(&self) -> bool {
-        self.assembler.as_ref().map_or(false, |a| !a.is_complete()) || self.message_assembly_required || self.dibit_counter < 2
+        self.assembler.as_ref().is_some_and(|a| !a.is_complete()) || self.message_assembly_required || self.dibit_counter < 2
     }
 
     fn broadcast(&mut self, event: FramerEvent) {

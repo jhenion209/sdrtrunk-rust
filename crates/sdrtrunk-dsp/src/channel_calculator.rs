@@ -174,7 +174,7 @@ impl ChannelCalculator {
         assert!(!indexes.is_empty(), "Indexes cannot be empty");
         let center = (indexes.len() - 1) / 2;
         let index = indexes[center] as i32;
-        if indexes.len() % 2 == 0 {
+        if indexes.len().is_multiple_of(2) {
             self.index_maximum_frequency(index, Boundary::AdjustNegative) as i64
         } else if index == self.wrap_around_index() {
             self.index_center_frequency(index, Boundary::AdjustNegative) as i64

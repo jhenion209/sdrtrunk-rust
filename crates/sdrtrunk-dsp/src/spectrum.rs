@@ -15,7 +15,7 @@ pub struct Spectrum {
 impl Spectrum {
     /// `n`-point FFT (power of two), output `width` points (`n` must be a multiple of `width`).
     pub fn new(n: usize, width: usize) -> Spectrum {
-        assert!(n % width == 0, "FFT size must be a multiple of the output width");
+        assert!(n.is_multiple_of(width), "FFT size must be a multiple of the output width");
         let window = (0..n).map(|i| 0.5 - 0.5 * (2.0 * std::f32::consts::PI * i as f32 / n as f32).cos()).collect();
         Spectrum { n, width, fft: FftPlanner::new().plan_fft_forward(n), window, buf: vec![Complex32::new(0.0, 0.0); n] }
     }

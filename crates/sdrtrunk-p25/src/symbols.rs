@@ -37,7 +37,7 @@ impl SymbolMessage {
 
     /// Symbols covering message bits `start_bit..=end_bit` (two bits per symbol), clipped to what has arrived.
     pub fn sub_message(&self, start_bit: usize, end_bit: usize) -> SymbolMessage {
-        let end = self.current_size().min((end_bit + 1) / 2);
+        let end = self.current_size().min(end_bit.div_ceil(2));
         let start = (start_bit / 2).min(end);
         SymbolMessage::from_slice(&self.symbols[start..end])
     }

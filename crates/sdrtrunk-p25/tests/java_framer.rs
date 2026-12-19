@@ -6,6 +6,9 @@ use sdrtrunk_p25::demod::Demodulator;
 use sdrtrunk_p25::framer::{FrameHandler, Framer, FramerEvent};
 use sdrtrunk_p25::nid::DataUnitId;
 
+/// Applies a test case's settings to the demodulator.
+type DemodSetup = Box<dyn Fn(&mut Demodulator<Framer<Collector>>)>;
+
 const SPS: f32 = 25000.0 / 4800.0;
 const REFERENCE_TIME: i64 = 1_000_000;
 
@@ -88,7 +91,7 @@ fn framer_matches_java() {
                 let samples = &signals[id];
 
                 let mut framer = Framer::new(Collector::default());
-                let mut demod_setup: Box<dyn Fn(&mut Demodulator<Framer<Collector>>)> = Box::new(|_| {});
+                let mut demod_setup: DemodSetup = Box::new(|_| {});
                 if let Some(nac) = mode.strip_prefix("expected:") {
                     let nac = i32::from_str_radix(nac, 16).unwrap();
                     framer.set_expected_nac(nac);

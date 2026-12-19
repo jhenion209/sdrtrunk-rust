@@ -129,9 +129,9 @@ mod tests {
             let cw = encode24(data);
             for p in patterns(24) {
                 let mut w = cw;
-                for i in 0..24 {
+                for (i, b) in w.iter_mut().enumerate() {
                     if p >> i & 1 == 1 {
-                        w[i] = !w[i];
+                        *b = !*b;
                     }
                 }
                 let o = golay24_check_and_correct(&mut w, 0);
@@ -156,9 +156,9 @@ mod tests {
         let cw23 = &encode24(0xC3A)[..23];
         for p in patterns(23) {
             let mut w = cw23.to_vec();
-            for i in 0..23 {
+            for (i, b) in w.iter_mut().enumerate() {
                 if p >> i & 1 == 1 {
-                    w[i] = !w[i];
+                    *b = !*b;
                 }
             }
             golay23_check_and_correct(&mut w, 0);

@@ -12,7 +12,7 @@ pub fn root_raised_cosine(samples_per_symbol: f64, symbol_count: usize, alpha: f
     let alpha = alpha as f64;
     let mut c = vec![0f32; taps];
     let mut scale = 0f32;
-    for x in 0..taps {
+    for (x, cx) in c.iter_mut().enumerate() {
         let index = x as f64 - (taps as f32 / 2.0f32) as f64;
         let x1 = PI * index / sps;
         let mut x2 = 4.0 * alpha * index / sps;
@@ -27,7 +27,7 @@ pub fn root_raised_cosine(samples_per_symbol: f64, symbol_count: usize, alpha: f
             denominator = x3 * PI;
         } else {
             if alpha == 1.0 {
-                c[x] = -1.0;
+                *cx = -1.0;
                 continue;
             }
             x3 = (1.0 - alpha) * x1;
@@ -36,8 +36,8 @@ pub fn root_raised_cosine(samples_per_symbol: f64, symbol_count: usize, alpha: f
                 + x3.sin() * sps * sps / (4.0 * alpha * index * index);
             denominator = -32.0 * PI * alpha * alpha * index / sps;
         }
-        c[x] = (4.0 * alpha * numerator / denominator) as f32;
-        scale += c[x];
+        *cx = (4.0 * alpha * numerator / denominator) as f32;
+        scale += *cx;
     }
     for v in &mut c {
         *v /= scale;

@@ -15,7 +15,7 @@ fn main() {
     let names = Names { system: d.system_name, site: d.site_name, channel: d.channel_name };
     let mut rec = Recorder::new(std::path::Path::new(&a[7]), names, Arc::default());
     let bytes = std::fs::read(&a[1]).unwrap();
-    let iq: Vec<i16> = bytes.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
+    let iq: Vec<i16> = bytes.as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
     // Capture time, starting now, so file names carry today's date.
     let t0 = sdrtrunk_web::receiver::now_ms();
     let mut events = Vec::new();

@@ -13,7 +13,7 @@ fn hamming(length: usize) -> Vec<f32> {
 
 /// Half-band low-pass taps: length must be 4m+3; odd-index taps are zero except the 0.5 center.
 pub fn half_band_taps(length: usize) -> Vec<f32> {
-    assert!((length - 3) % 4 == 0, "Half Band filter length (N) must be 4m+3");
+    assert!((length - 3).is_multiple_of(4), "Half Band filter length (N) must be 4m+3");
     let window = hamming(length);
     let half = (length / 2) as i64;
     let mut taps = vec![0.0f32; length];
@@ -39,14 +39,14 @@ impl HalfBandDecimator {
     pub fn x2() -> Self { Self::new(half_band_taps(63)) }
 
     pub fn new(coefficients: Vec<f32>) -> Self {
-        assert!((coefficients.len() + 1) % 4 == 0, "Half-band filter coefficients must be odd-length (4m+3)");
+        assert!((coefficients.len() + 1).is_multiple_of(4), "Half-band filter coefficients must be odd-length (4m+3)");
         let overlap = coefficients.len() - 1;
         Self { coefficients, buffer: Vec::new(), overlap }
     }
 
     /// Filters and decimates by two; `samples.len()` must be even. History carries across calls.
     pub fn decimate(&mut self, samples: &[f32]) -> Vec<f32> {
-        assert!(samples.len() % 2 == 0, "Samples array length must be an integer multiple of 2");
+        assert!(samples.len().is_multiple_of(2), "Samples array length must be an integer multiple of 2");
         let want = samples.len() + self.overlap;
         if self.buffer.is_empty() {
             self.buffer = vec![0.0; want];

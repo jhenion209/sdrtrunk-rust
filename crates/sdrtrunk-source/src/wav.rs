@@ -77,7 +77,8 @@ impl WavWriter {
             h.extend_from_slice(b"RIFF\0\0\0\0WAVE");
         }
         h.extend_from_slice(b"fmt ");
-        for v in [16u32] { h.extend_from_slice(&v.to_le_bytes()); }
+        {
+        let v = 16u32; h.extend_from_slice(&v.to_le_bytes()); }
         for v in [1u16, 2] { h.extend_from_slice(&v.to_le_bytes()); }
         for v in [rate_hz, rate_hz * 4] { h.extend_from_slice(&v.to_le_bytes()); }
         for v in [4u16, 16] { h.extend_from_slice(&v.to_le_bytes()); }
@@ -159,7 +160,7 @@ mod tests {
         }
         body.extend_from_slice(b"data");
         body.extend_from_slice(&(data as u32).to_le_bytes());
-        body.extend(std::iter::repeat(0u8).take(data));
+        body.extend(std::iter::repeat_n(0u8, data));
         let mut out = b"RIFF".to_vec();
         out.extend_from_slice(&(body.len() as u32).to_le_bytes());
         out.extend(body);
