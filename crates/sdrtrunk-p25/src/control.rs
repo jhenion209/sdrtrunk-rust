@@ -180,6 +180,8 @@ impl<H: FrameHandler> SymbolSink for Tee<H> {
     fn is_assembling(&self) -> bool { SymbolSink::is_assembling(&self.framer) }
 }
 
+// One per tap, built once and never moved on the sample path: boxing the larger variant would only add a pointer hop.
+#[allow(clippy::large_enum_variant)]
 enum Demod<H: FrameHandler> {
     C4fm(C4fmFrontEnd, Demodulator<Tee<H>>),
     Lsm(LsmFrontEnd, LsmDemodulator<Tee<H>>),
@@ -187,6 +189,9 @@ enum Demod<H: FrameHandler> {
 
 /// One P25 channel taken from the shared channelizer output. `power` sums |sample|^2 of the channel (full scale = 1)
 /// over `power_n` samples since last taken. `pll_seconds`: the time the carrier PLL's phase (radians) is measured over.
+/// The voice taps, each with its id.
+type VoiceTaps = Vec<(u32, Tap<VoiceHandler>)>;
+
 struct Tap<H: FrameHandler> {
     ex: Extractor, demod: Demod<H>, freq_hz: i64, indexes: Vec<usize>, power: f64, power_n: u64, pll_seconds: f64,
     capture: Option<Rc<RefCell<Capture>>>,
@@ -358,7 +363,7 @@ impl VoiceBank {
     }
 
     /// The calculator and voice taps for a tuner at `center_hz`, built from `at_ms`; the bank is not changed.
-    fn moved(&self, center_hz: f64, at_ms: i64) -> Result<(ChannelCalculator, Vec<(u32, Tap<VoiceHandler>)>), String> {
+    fn moved(&self, center_hz: f64, at_ms: i64) -> Result<(ChannelCalculator, VoiceTaps), String> {
         let mut calc = self.calc.clone();
         calc.set_center_frequency(center_hz);
         let gain = self.chan.channels() as f32;
@@ -574,7 +579,7 @@ mod tests {
     fn center_moves_with_channels() {
         // RTL-SDR at 2.4 MS/s, 50 kHz below the control channel: 853.9 MHz is out of reach until the tuner moves up.
         let control = 852_112_500;
-        let mut c = ControlChannel::new(center_for(control) as f64, 2.4e6, control, 0.0, 0, Modulation::C4fm).unwrap();
+        let mut c = ControlChannel::new(center_for(control), 2.4e6, control, 0.0, 0, Modulation::C4fm).unwrap();
         assert!(c.add_voice(853_900_000).is_err());
         let a = c.add_voice(852_600_000).unwrap();
         c.set_center(853_000_000.0).unwrap();

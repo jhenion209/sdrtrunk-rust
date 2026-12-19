@@ -83,8 +83,7 @@ pub fn viterbi_half_rate_decode(symbols: &SymbolMessage) -> Vec<bool> {
 
     for symbol_index in 0..symbol_count - 1 {
         next_metrics = [f64::INFINITY; STATES];
-        for prev in 0..STATES {
-            let base = previous_metrics[prev];
+        for (prev, &base) in previous_metrics.iter().enumerate() {
             if base.is_infinite() {
                 continue;
             }
@@ -103,8 +102,7 @@ pub fn viterbi_half_rate_decode(symbols: &SymbolMessage) -> Vec<bool> {
     // Flush symbol: always ends in state 0.
     let final_index = symbol_count - 1;
     let mut best_metric = f64::INFINITY;
-    for prev in 0..STATES {
-        let base = previous_metrics[prev];
+    for (prev, &base) in previous_metrics.iter().enumerate() {
         if base.is_infinite() {
             continue;
         }

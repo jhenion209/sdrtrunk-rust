@@ -113,7 +113,7 @@ impl NacTracker {
     pub fn tracked_nac(&self) -> i32 {
         let mut ordered: Vec<&TrackerEntry> = self.entries.iter().collect();
         ordered.sort_by_key(|e| (e.nac & 15, e.inserted)); // HashMap iteration order
-        ordered.sort_by(|a, b| b.count.cmp(&a.count)); // stable, count descending
+        ordered.sort_by_key(|e| std::cmp::Reverse(e.count)); // stable, count descending
         match ordered.first() {
             Some(e) if e.count >= MIN_OBSERVATION_THRESHOLD => e.nac,
             _ => NO_TRACKED_NAC,

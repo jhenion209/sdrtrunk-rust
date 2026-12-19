@@ -57,7 +57,7 @@ impl Replay {
                     got += n;
                     pos += n as u64;
                 }
-                let block: Vec<i16> = bytes.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
+                let block: Vec<i16> = bytes.as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
                 let due = start + Duration::from_secs_f64(k as f64 * pairs as f64 / info.rate_hz as f64);
                 if let Some(wait) = due.checked_duration_since(Instant::now()) { std::thread::sleep(wait); }
                 match tx.try_send(block) {
@@ -136,7 +136,7 @@ mod tests {
         let r = Replay::open(&recording("slow", NAME, 20_000, &[])).unwrap();
         std::thread::sleep(Duration::from_millis(1_000));
         let dropped = r.dropped.load(std::sync::atomic::Ordering::Relaxed);
-        assert!(dropped > 0 && dropped % 480 == 0, "dropped {dropped}");
+        assert!(dropped > 0 && dropped.is_multiple_of(480), "dropped {dropped}");
         while r.blocks.try_recv().is_ok() {}
         let pairs: usize = collect(&r, 200).iter().map(|b| b.len() / 2).sum();
         assert!((7_000..=12_000).contains(&pairs), "{pairs} samples in 200 ms after draining: no catch-up burst");

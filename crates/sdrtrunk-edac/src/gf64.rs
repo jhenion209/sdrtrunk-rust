@@ -14,8 +14,8 @@ impl Gf64 {
         let mut exp = [0u8; 2 * N];
         let mut log = [0u8; N + 1];
         let mut x: u32 = 1;
-        for i in 0..N {
-            exp[i] = x as u8;
+        for (i, e) in exp.iter_mut().enumerate().take(N) {
+            *e = x as u8;
             log[x as usize] = i as u8;
             x <<= 1;
             if x & (1 << M) != 0 {

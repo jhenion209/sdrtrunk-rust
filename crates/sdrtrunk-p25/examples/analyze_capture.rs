@@ -92,7 +92,7 @@ fn main() {
         if n == 0 { break; }
         leftover.extend_from_slice(&raw[..n]);
         let usable = leftover.len() / 4 * 4;
-        let samples: Vec<f32> = leftover[..usable].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 2048.0).collect();
+        let samples: Vec<f32> = leftover[..usable].as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 2048.0).collect();
         leftover.drain(..usable);
         chan.receive(&samples, |r| {
             results += 1;
@@ -147,7 +147,7 @@ fn main() {
         }
         let c = demod.into_sink().into_handler();
         println!("{shift:>7} {:>5} {:>10} {:>12} {:>6}", indexes.len(), c.tsbk_valid, c.tsbk_invalid, c.units.values().sum::<usize>());
-        if best.as_ref().map_or(true, |(_, b)| c.tsbk_valid > b.tsbk_valid) { best = Some((shift, c)); }
+        if best.as_ref().is_none_or(|(_, b)| c.tsbk_valid > b.tsbk_valid) { best = Some((shift, c)); }
     }
 
     if let Some((shift, c)) = best {

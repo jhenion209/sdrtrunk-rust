@@ -128,7 +128,7 @@ fn main() {
 
     if let Some(path) = file {
         let bytes = std::fs::read(&path).unwrap_or_else(|e| die(&format!("{path}: {e}")));
-        let iq: Vec<i16> = bytes.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
+        let iq: Vec<i16> = bytes.as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
         for block in iq.chunks(2 * 65_536) { cc.process(block, &mut print); }
         report(&cc, 0);
         return;

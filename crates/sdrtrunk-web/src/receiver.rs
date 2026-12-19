@@ -1217,8 +1217,11 @@ struct Follow<'a> {
     /// Tuners that may become helpers now.
     free: &'a dyn Fn() -> Vec<String>,
     /// `open_helper` for (tuner, required, known, id base), with the system's settings.
-    opener: &'a mut dyn FnMut(&str, &[i64], &[i64], u32) -> Result<Helper, String>,
+    opener: &'a mut HelperOpener<'a>,
 }
+
+/// Opens a helper tuner: (tuner, required, known, id base).
+type HelperOpener<'a> = dyn FnMut(&str, &[i64], &[i64], u32) -> Result<Helper, String> + 'a;
 
 impl Tuner for Follow<'_> {
     fn open(&mut self, hz: i64) -> Result<u32, String> {
