@@ -58,10 +58,13 @@ pub fn layout_with(title: &str, head: Head, user: Option<&User>, csrf: &str, bod
                             @if let Some(sub) = head.subtitle { p.sub { (sub) } }
                         }
                         @if let Some(actions) = head.actions { div.actions { (actions) } }
+                        // The site's own menu, defined by /_apps/menu.js when a reverse proxy serves one; empty otherwise.
+                        apps-menu {}
                     }
                     main { (body) }
                 }
                 script src="/app.js" defer {}
+                script src="/_apps/menu.js" type="module" {}
             }
         }
     }
