@@ -134,6 +134,9 @@ program believe `X-Forwarded-For` (the visitor's address, for sign-in limits and
         http-request set-header X-Forwarded-Proto https
         server pi 192.168.101.6:443 ssl verify none   # or the plain HTTP port, with SDRTRUNK_HTTP set
 
+The proxy can also add a menu of the site's other pages to every page header: have it serve `/_apps/menu.js`, a
+JavaScript module that defines the element `<apps-menu>`. Without that file nothing shows.
+
 Single sign-on (optional, beside the local accounts): set all five, or none.
 
 | Variable | Default | Meaning |

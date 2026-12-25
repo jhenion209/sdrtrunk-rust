@@ -47,6 +47,8 @@ nav.side a[aria-current=page] { background: var(--raised); box-shadow: inset 3px
 body:not(.shell) .content { max-width: 28rem; margin: 10vh auto 0; }
 .page-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: .75rem 1.5rem;
   padding-bottom: 1rem; margin-bottom: 1.25rem; border-bottom: 1px solid var(--line); }
+.page-head > .actions { margin-left: auto; }
+apps-menu:not(:defined) { display: none; }
 .page-head .sub { margin: .3rem 0 0; color: var(--muted); }
 .actions, .panel-actions, .form-actions, .row-actions { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
 main { max-width: 72rem; }
